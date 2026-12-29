@@ -4,3 +4,4 @@ python-dotenv>=1.0.1
 sqlalchemy[asyncio]>=2.0.0
 uvloop
 PyNaCl
+tzdata
