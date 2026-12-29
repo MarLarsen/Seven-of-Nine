@@ -11,9 +11,11 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Integer,
+    inspect,
     String,
     UniqueConstraint,
     select,
+    text,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -80,6 +82,7 @@ class Schedule(Base):
     territory_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True, index=True)
     channel_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     role_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    tier: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     territory_name: Mapped[str] = mapped_column(String, nullable=False)
     day_of_week: Mapped[int] = mapped_column(Integer, nullable=False)  # 0=Monday, 6=Sunday
     hour: Mapped[int] = mapped_column(Integer, nullable=False)  # 0-23
@@ -92,6 +95,26 @@ class Schedule(Base):
     next_send: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class DailyOverview(Base):
+    """Discord message holding the current calendar day for a channel."""
+
+    __tablename__ = "daily_overviews"
+
+    channel_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    signature: Mapped[str] = mapped_column(String)
+
+
+class SentReminder(Base):
+    """A temporary message to delete after the defense window."""
+
+    __tablename__ = "sent_reminders"
+
+    message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    channel_id: Mapped[int] = mapped_column(BigInteger)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
 
 
 def get_engine(database_url: str):
@@ -108,6 +131,9 @@ async def init_db(engine):
     """Initialize database."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        columns = await conn.run_sync(lambda connection: inspect(connection).get_columns("schedules"))
+        if not any(column["name"] == "tier" for column in columns):
+            await conn.execute(text("ALTER TABLE schedules ADD COLUMN tier INTEGER"))
 
 
 async def ensure_default_templates(session: AsyncSession):

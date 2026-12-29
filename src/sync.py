@@ -85,6 +85,7 @@ async def sync_alliance(
         )
 
         schedule = existing.get(tid)
+        tier = territory.get("tier")
         next_send = calculate_next_send_time(
             day, hour, minute, "UTC", binding.advance_notice_minutes
         )
@@ -97,6 +98,7 @@ async def sync_alliance(
                 channel_id=binding.channel_id,
                 role_id=binding.role_id,
                 territory_name=name,
+                tier=tier,
                 day_of_week=day,
                 hour=hour,
                 minute=minute,
@@ -120,6 +122,7 @@ async def sync_alliance(
                 or schedule.advance_notice_minutes != binding.advance_notice_minutes
             )
             schedule.territory_name = name
+            schedule.tier = tier
             schedule.day_of_week = day
             schedule.hour = hour
             schedule.minute = minute
