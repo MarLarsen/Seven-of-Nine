@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import DATABASE_URL
 from src.database import MessageTemplate, Schedule, get_engine, get_session_maker, utc_now
+from src.overview import enabled, event_end, expire_reminders, refresh_overviews, send_temporary_reminder
 
 logger = logging.getLogger(__name__)
 
@@ -72,62 +73,74 @@ async def check_and_send_reminders(bot):
     engine = get_engine(DATABASE_URL)
     SessionLocal = get_session_maker(engine)
 
-    async with SessionLocal() as session:
-        now = utc_now()
+    try:
+        async with SessionLocal() as session:
+            now = utc_now()
 
-        result = await session.execute(
-            select(Schedule).where(Schedule.enabled == True, Schedule.next_send <= now)  # noqa: E712
-        )
-        schedules = result.scalars().all()
-
-        for schedule in schedules:
-            logger.info(f"Processing schedule {schedule.id} for territory {schedule.territory_name}")
-
-            old_next_send = schedule.next_send
-
-            schedule.last_sent = now
-            schedule.next_send = calculate_next_send_time(
-                schedule.day_of_week,
-                schedule.hour,
-                schedule.minute,
-                schedule.timezone,
-                schedule.advance_notice_minutes,
+            result = await session.execute(
+                select(Schedule).where(Schedule.enabled == True, Schedule.next_send <= now)  # noqa: E712
             )
+            schedules = result.scalars().all()
 
-            await session.commit()
-            logger.info(f"Schedule {schedule.id} updated. Next send: {schedule.next_send}")
+            for schedule in schedules:
+                logger.info(f"Processing schedule {schedule.id} for territory {schedule.territory_name}")
 
-            message_content = None
-            if schedule.template_id:
-                template_result = await session.execute(
-                    select(MessageTemplate).where(MessageTemplate.id == schedule.template_id)
+                old_next_send = schedule.next_send
+
+                schedule.last_sent = now
+                schedule.next_send = calculate_next_send_time(
+                    schedule.day_of_week,
+                    schedule.hour,
+                    schedule.minute,
+                    schedule.timezone,
+                    schedule.advance_notice_minutes,
                 )
-                template = template_result.scalar_one_or_none()
-                if template:
-                    message_content = template.content
 
-            actual_event_time = old_next_send + timedelta(minutes=schedule.advance_notice_minutes)
-            timestamp = int(actual_event_time.replace(tzinfo=timezone.utc).timestamp())
+                await session.commit()
+                logger.info(f"Schedule {schedule.id} updated. Next send: {schedule.next_send}")
 
-            success = await bot.send_territory_reminder(
-                schedule.channel_id,
-                schedule.territory_name,
-                schedule.role_id,
-                timestamp,
-                message_content,
-            )
+                actual_event_time = old_next_send + timedelta(minutes=schedule.advance_notice_minutes)
+                if enabled(schedule.guild_id):
+                    end = event_end(actual_event_time, schedule.tier)
+                    if end is None or end > now:
+                        await send_temporary_reminder(bot, session, schedule, actual_event_time, end)
+                    continue
 
-            if success:
-                logger.info(f"Schedule {schedule.id} sent successfully")
-            else:
-                logger.error(f"Failed to send schedule {schedule.id}")
+                message_content = None
+                if schedule.template_id:
+                    template_result = await session.execute(
+                        select(MessageTemplate).where(MessageTemplate.id == schedule.template_id)
+                    )
+                    template = template_result.scalar_one_or_none()
+                    if template:
+                        message_content = template.content
 
-    await engine.dispose()
+                timestamp = int(actual_event_time.replace(tzinfo=timezone.utc).timestamp())
+
+                success = await bot.send_territory_reminder(
+                    schedule.channel_id,
+                    schedule.territory_name,
+                    schedule.role_id,
+                    timestamp,
+                    message_content,
+                )
+
+                if success:
+                    logger.info(f"Schedule {schedule.id} sent successfully")
+                else:
+                    logger.error(f"Failed to send schedule {schedule.id}")
+
+            await expire_reminders(bot, session, now)
+            await refresh_overviews(bot, session, now)
+
+    finally:
+        await engine.dispose()
 
 
 async def scheduler_task(bot):
     """Background task that checks for schedules to send."""
     logger.info("Starting scheduler task")
+    await bot.wait_until_ready()
 
     while True:
         try:
