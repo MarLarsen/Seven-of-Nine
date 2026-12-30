@@ -107,11 +107,16 @@ async def refresh_overviews(bot, session, now):
         title = f"Territory Schedule · {local_date:%d %b %Y}"
         signature = f"{title}\n{description}"
         row = existing.get(channel_id)
-        if row and row.signature == signature:
+        posted_today = (
+            row is not None
+            and discord.utils.snowflake_time(row.message_id).astimezone(OVERVIEW_TIMEZONE).date()
+            == local_date
+        )
+        if posted_today and row.signature == signature:
             continue
         embed = discord.Embed(title=title, description=description, color=discord.Color.blue())
         try:
-            if row:
+            if posted_today:
                 try:
                     await channel.get_partial_message(row.message_id).edit(
                         embed=embed, allowed_mentions=discord.AllowedMentions.none()
@@ -122,7 +127,15 @@ async def refresh_overviews(bot, session, now):
                 row.signature = signature
             else:
                 message = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-                session.add(DailyOverview(channel_id=channel_id, message_id=message.id, signature=signature))
+                if row is None:
+                    session.add(DailyOverview(channel_id=channel_id, message_id=message.id, signature=signature))
+                else:
+                    # Keep the old ID until deletion succeeds, even across a restart.
+                    session.add(SentReminder(
+                        message_id=row.message_id, channel_id=channel_id, expires_at=now
+                    ))
+                    row.message_id = message.id
+                    row.signature = signature
             await session.commit()
         except discord.HTTPException:
             logger.warning("Could not update territory overview in %s", channel_id)
