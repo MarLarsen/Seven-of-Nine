@@ -151,14 +151,28 @@ async def send_temporary_reminder(bot, session, schedule, start, end):
     german = language is not None and language.name == "German Default"
     heading = "Gebietsverteidigung" if german else "Territory Defense"
     tier = f"T{schedule.tier} " if schedule.tier in DURATIONS else ""
-    detail = f"<t:{timestamp(start)}:F> · <t:{timestamp(start)}:R>"
     if binding:
-        detail = f"**{discord.utils.escape_markdown(binding.tag)} · {binding.region} {binding.server}**\n{detail}"
-    embed = discord.Embed(
-        title=f"{heading} · {tier}{schedule.territory_name}",
-        description=detail,
-        color=discord.Color.blue(),
+        heading = f"{discord.utils.escape_markdown(binding.tag)} · {heading}"
+
+    start_timestamp = timestamp(start)
+    embed = discord.Embed(title=heading, color=discord.Color.blue())
+    embed.add_field(
+        name="Gebiet" if german else "Territory",
+        value=f"{tier}{discord.utils.escape_markdown(schedule.territory_name)}",
+        inline=False,
     )
+    embed.add_field(
+        name="Beginn" if german else "Starts",
+        value=f"<t:{start_timestamp}:F>\n<t:{start_timestamp}:R>",
+        inline=True,
+    )
+    if end is not None:
+        minutes = (end - start) // timedelta(minutes=1)
+        embed.add_field(
+            name="Dauer" if german else "Duration",
+            value=f"{minutes} {'Minuten' if german else 'minutes'}",
+            inline=True,
+        )
     role = channel.guild.get_role(schedule.role_id) if schedule.role_id else None
     content = role.mention if role and not role.is_default() else None
     if role and not role.is_default() and not role.mentionable:
